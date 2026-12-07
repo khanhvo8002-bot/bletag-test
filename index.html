@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BLE-Tag Tester</title>
+<style>
+:root {
+  --bg: #f6f6f4; --card: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+  --ok: #1f7a3a; --ok-bg: #e5f4ea; --bad: #b3261e; --bad-bg: #fbe9e7;
+  --warn: #8a5a00; --warn-bg: #fdf1d8; --accent: #1d5fa8; --idle-bg: #eeeeea;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615; --card: #222220; --text: #ececea; --muted: #a3a39d; --line: #3a3a37;
+    --ok: #7fd49a; --ok-bg: #173523; --bad: #ff9a8f; --bad-bg: #3d1a17;
+    --warn: #f3c46b; --warn-bg: #3a2c10; --accent: #8ab8ec; --idle-bg: #2c2c2a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 20px; margin: 4px 0 12px; }
+h2 { font-size: 16px; margin: 0 0 10px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 10px; padding: 10px 14px; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.row > * { flex: 1 1 auto; }
+label { font-size: 13px; color: var(--muted); display: block; margin-bottom: 2px; }
+select, input { font: inherit; width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#status { border-radius: 12px; padding: 18px 14px; text-align: center; margin-bottom: 10px; background: var(--idle-bg); }
+#status .big { font-size: 26px; font-weight: 700; letter-spacing: .5px; }
+#status .sub { font-size: 14px; color: var(--muted); }
+#status.ok { background: var(--ok-bg); color: var(--ok); }
+#status.bad { background: var(--bad-bg); color: var(--bad); }
+#status.warn { background: var(--warn-bg); color: var(--warn); }
+#timer { font-size: 40px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.hint { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
+.stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.stat { background: var(--bg); border-radius: 10px; padding: 10px; }
+.stat .v { font-size: 22px; font-weight: 700; }
+.stat .l { font-size: 12px; color: var(--muted); }
+.pass { color: var(--ok); } .fail { color: var(--bad); }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { border-bottom: 1px solid var(--line); padding: 6px 4px; text-align: left; white-space: nowrap; }
+#log { font: 12px/1.6 ui-monospace, Consolas, monospace; max-height: 180px; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.hidden { display: none !important; }
+#unsupported { background: var(--bad-bg); color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <h1>BLE-Tag Tester</h1>
+
+  <div id="unsupported" class="card hidden">
+    Trình duyệt này không hỗ trợ Web Bluetooth. Hãy mở trang bằng <b>Chrome trên Android</b>
+    qua địa chỉ <b>https://</b>, và bật Bluetooth + Vị trí.
+  </div>
+
+  <!-- 1. KẾT NỐI -->
+  <section class="card">
+    <div id="status"><div class="big" id="statusText">CHƯA KẾT NỐI</div><div class="sub" id="statusSub">Bấm "Kết nối" để chọn thẻ BLE-Tag</div></div>
+    <div class="row">
+      <button class="primary" id="btnConnect">Kết nối BLE-Tag</button>
+      <button class="danger hidden" id="btnDisconnect">Ngắt (còi sẽ kêu)</button>
+    </div>
+    <p class="hint">Giữ app mở trên màn hình khi test. Màn hình được giữ sáng tự động; nếu tắt màn hình hoặc chuyển app, kết nối có thể bị ngắt và gây báo động giả.</p>
+  </section>
+
+  <!-- 2. LẦN THỬ -->
+  <section class="card">
+    <h2>Lần thử</h2>
+    <div id="trialSetup">
+      <div class="grid2">
+        <div><label for="mode">Loại thử</label>
+          <select id="mode">
+            <option value="away">Rời xa (mong đợi: còi KÊU)</option>
+            <option value="inzone">Ở trong vùng (mong đợi: còi IM)</option>
+          </select></div>
+        <div><label for="env">Môi trường</label>
+          <select id="env">
+            <option>Không gian trống</option>
+            <option>Phòng học</option>
+            <option>Hành lang</option>
+            <option>Hầm xe</option>
+            <option>Thẻ trong balo</option>
+            <option>Điện thoại trong túi</option>
+            <option>Có vật cản / tường</option>
+          </select></div>
+      </div>
+      <p class="hint" id="modeHint"></p>
+      <button class="primary" id="btnStart" style="width:100%;margin-top:8px">Bắt đầu lần thử</button>
+    </div>
+
+    <div id="trialRun" class="hidden">
+      <div id="timer">0,0 s</div>
+      <p class="hint" id="runHint" style="text-align:center"></p>
+      <div class="row" style="margin-top:8px">
+        <button id="btnMark">Vừa qua mốc</button>
+        <button id="btnStop">Kết thúc (không mất kết nối)</button>
+      </div>
+    </div>
+
+    <div id="trialSave" class="hidden">
+      <p id="saveSummary" style="margin:0 0 8px"></p>
+      <div class="grid2">
+        <div><label for="fAlarm">Còi có kêu không?</label>
+          <select id="fAlarm"><option value="1">Có kêu</option><option value="0">Không kêu</option></select></div>
+        <div><label for="fDist">Khoảng cách lúc còi kêu (m)</label>
+          <input id="fDist" type="number" inputmode="decimal" step="0.1" min="0" placeholder="5.2"></div>
+        <div><label for="fTotal">Thời gian từ lúc bắt đầu (s)</label>
+          <input id="fTotal" type="number" inputmode="decimal" step="0.1" min="0"></div>
+        <div><label for="fMark">Độ trễ sau mốc (s)</label>
+          <input id="fMark" type="number" inputmode="decimal" step="0.1" min="0"></div>
+      </div>
+      <div style="margin-top:10px"><label for="fNote">Ghi chú</label><input id="fNote" placeholder="Ví dụ: đi qua cửa phòng"></div>
+      <p class="hint" id="saveErr" style="color:var(--bad)"></p>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" id="btnSave">Lưu lần thử</button>
+        <button id="btnDiscard">Bỏ</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. THỐNG KÊ -->
+  <section class="card">
+    <h2>Kết quả (theo mục 5 báo cáo)</h2>
+    <div class="stats">
+      <div class="stat"><div class="v" id="sDetect">–</div><div class="l">% phát hiện (mục tiêu &gt; 90%)</div></div>
+      <div class="stat"><div class="v" id="sFalse">–</div><div class="l">% báo động giả (mục tiêu &lt; 10%)</div></div>
+      <div class="stat"><div class="v" id="sDist">–</div><div class="l">Khoảng cách còi kêu TB (m)</div></div>
+      <div class="stat"><div class="v" id="sDelay">–</div><div class="l">Độ trễ sau mốc TB (s)</div></div>
+    </div>
+    <p class="hint" id="sCounts"></p>
+  </section>
+
+  <!-- 4. BẢNG SỐ LIỆU -->
+  <section class="card">
+    <div class="row" style="margin-bottom:8px">
+      <h2 style="margin:0">Bảng số liệu</h2>
+      <button id="btnCsv" style="flex:0 0 auto">Xuất CSV</button>
+      <button id="btnClear" class="danger" style="flex:0 0 auto">Xoá hết</button>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>#</th><th>Giờ</th><th>Loại</th><th>Môi trường</th><th>Còi</th><th>K/cách</th><th>T.gian</th><th>Trễ</th><th></th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <p class="hint" id="emptyHint">Chưa có lần thử nào.</p>
+  </section>
+
+  <!-- 5. NHẬT KÝ -->
+  <section class="card">
+    <h2>Nhật ký kết nối</h2>
+    <ul id="log"></ul>
+  </section>
+</main>
+
+<script>
+const SERVICE_UUID = 'a3c87500-8ed3-4bdf-8a39-a01bebede295';
+const STORE_KEY = 'bletag_trials_v1';
+const $ = id => document.getElementById(id);
+const fmt = (n, d = 1) => (n == null || isNaN(n)) ? '–' : Number(n).toLocaleString('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d });
+const clock = () => new Date().toLocaleTimeString('vi-VN', { hour12: false });
+
+// ---------------- Lưu trữ ----------------
+let trials = [];
+try { trials = JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch (e) { trials = []; }
+function persist() { try { localStorage.setItem(STORE_KEY, JSON.stringify(trials)); } catch (e) {} }
+
+// ---------------- Nhật ký ----------------
+function log(msg) {
+  const li = document.createElement('li');
+  li.textContent = clock() + '  ' + msg;
+  $('log').prepend(li);
+  while ($('log').children.length > 100) $('log').lastChild.remove();
+}
+
+// ---------------- Trạng thái kết nối ----------------
+let device = null, wantConnected = false, connected = false, stateSince = performance.now();
+function setStatus(kind, text, sub) {
+  $('status').className = kind;
+  $('statusText').textContent = text;
+  $('statusSub').textContent = sub || '';
+  stateSince = performance.now();
+}
+setInterval(() => {
+  if (!device) return;
+  const s = (performance.now() - stateSince) / 1000;
+  const base = connected ? 'Đã kết nối được ' : (wantConnected ? 'Đang chờ thẻ quay lại… ' : 'Đã ngắt ');
+  $('statusSub').textContent = base + fmt(s, 0) + ' s';
+}, 500);
+
+let wakeLock = null;
+async function keepAwake() {
+  try { if ('wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); } } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantConnected) keepAwake(); });
+
+async function pickDevice() {
+  if (!navigator.bluetooth) { $('unsupported').classList.remove('hidden'); return; }
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SERVICE_UUID] }, { namePrefix: 'BLE-Tag' }],
+      optionalServices: [SERVICE_UUID]
+    });
+  } catch (e) { log('Không chọn thiết bị (' + e.message + ')'); return; }
+  device.addEventListener('gattserverdisconnected', onDisconnected);
+  wantConnected = true;
+  keepAwake();
+  $('btnConnect').classList.add('hidden');
+  $('btnDisconnect').classList.remove('hidden');
+  log('Đã chọn thiết bị: ' + (device.name || device.id));
+  connectLoop();
+}
+
+async function connectLoop() {
+  let attempt = 0;
+  const lostAt = performance.now();
+  while (wantConnected && device && !device.gatt.connected) {
+    attempt++;
+    // Lần đầu: hiện "đang kết nối". Sau khi mất kết nối: giữ nguyên màn hình đỏ "MẤT KẾT NỐI"
+    if (firstConnect && attempt === 1) setStatus('warn', 'ĐANG KẾT NỐI…', '');
+    try {
+      await device.gatt.connect();
+      onConnected((performance.now() - lostAt) / 1000);
+      return;
+    } catch (e) {
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  }
+}
+
+let firstConnect = true;
+function onConnected(afterSec) {
+  connected = true;
+  setStatus('ok', 'ĐÃ KẾT NỐI', 'Còi trên thẻ phải IM');
+  if (firstConnect) { log('Đã kết nối'); firstConnect = false; }
+  else log('Kết nối lại sau ' + fmt(afterSec) + ' s → còi phải TẮT');
+  trialEvent('connect');
+}
+
+function onDisconnected() {
+  const wasFor = (performance.now() - stateSince) / 1000;
+  connected = false;
+  setStatus('bad', 'MẤT KẾT NỐI', 'Còi trên thẻ phải KÊU');
+  log('MẤT KẾT NỐI (đã kết nối ' + fmt(wasFor) + ' s) → còi phải KÊU');
+  if (navigator.vibrate) navigator.vibrate([400, 150, 400]);
+  trialEvent('disconnect');
+  if (wantConnected) connectLoop();
+}
+
+$('btnConnect').onclick = pickDevice;
+$('btnDisconnect').onclick = () => {
+  wantConnected = false;
+  if (device && device.gatt.connected) device.gatt.disconnect();
+  setStatus('', 'ĐÃ NGẮT', 'Bấm "Kết nối" để nối lại');
+  $('btnDisconnect').classList.add('hidden');
+  $('btnConnect').classList.remove('hidden');
+  firstConnect = true;
+  log('Ngắt kết nối bằng tay');
+};
+if (!navigator.bluetooth) $('unsupported').classList.remove('hidden');
+
+// ---------------- Lần thử ----------------
+const MODE_HINT = {
+  away: 'Đứng gần thẻ (đã kết nối) → bấm Bắt đầu → đi ra xa với tốc độ bình thường. Khi bước qua mốc 5 m (dán băng keo đánh dấu) bấm "Vừa qua mốc". App tự dừng khi mất kết nối.',
+  inzone: 'Để điện thoại trong vùng an toàn (ví dụ 2–3 m, có thể bỏ túi) → bấm Bắt đầu → chờ 1–2 phút → bấm Kết thúc. Nếu bị mất kết nối giữa chừng là báo động giả.'
+};
+function updateModeHint() { $('modeHint').textContent = MODE_HINT[$('mode').value]; }
+$('mode').onchange = updateModeHint; updateModeHint();
+
+let run = null;   // { mode, env, t0, tMark, tEnd, lost }
+let timerId = null;
+
+function show(which) {
+  ['trialSetup', 'trialRun', 'trialSave'].forEach(id => $(id).classList.toggle('hidden', id !== which));
+}
+
+$('btnStart').onclick = () => {
+  if (!connected) { alert('Hãy kết nối với thẻ trước khi bắt đầu lần thử.'); return; }
+  run = { mode: $('mode').value, env: $('env').value, t0: performance.now(), tMark: null, tEnd: null, lost: false };
+  $('btnMark').classList.toggle('hidden', run.mode !== 'away');
+  $('btnMark').disabled = false; $('btnMark').textContent = 'Vừa qua mốc';
+  $('btnStop').textContent = run.mode === 'away' ? 'Dừng (không mất kết nối)' : 'Kết thúc';
+  $('runHint').textContent = run.mode === 'away' ? 'Đang đi xa… chờ mất kết nối' : 'Đang theo dõi… không được mất kết nối';
+  show('trialRun');
+  timerId = setInterval(() => { $('timer').textContent = fmt((performance.now() - run.t0) / 1000) + ' s'; }, 100);
+  log('Bắt đầu lần thử: ' + (run.mode === 'away' ? 'Rời xa' : 'Ở trong vùng') + ' – ' + run.env);
+};
+
+$('btnMark').onclick = () => {
+  if (!run) return;
+  run.tMark = performance.now();
+  $('btnMark').disabled = true;
+  $('btnMark').textContent = 'Đã qua mốc lúc ' + fmt((run.tMark - run.t0) / 1000) + ' s';
+};
+
+$('btnStop').onclick = () => finishRun(false);
+
+function trialEvent(type) {
+  if (run && run.tEnd == null && type === 'disconnect') finishRun(true);
+}
+
+function finishRun(lost) {
+  if (!run) return;
+  clearInterval(timerId);
+  run.tEnd = performance.now();
+  run.lost = lost;
+  const total = (run.tEnd - run.t0) / 1000;
+  const afterMark = run.tMark ? (run.tEnd - run.tMark) / 1000 : null;
+
+  $('fAlarm').value = lost ? '1' : '0';
+  $('fTotal').value = lost && run.mode === 'away' ? total.toFixed(1) : '';
+  $('fMark').value = lost && afterMark != null ? afterMark.toFixed(1) : '';
+  $('fDist').value = ''; $('fNote').value = ''; $('saveErr').textContent = '';
+  $('fDist').placeholder = run.mode === 'away' ? 'Đo bằng thước' : '2.5';
+
+  let msg;
+  if (run.mode === 'away') msg = lost ? 'Mất kết nối sau ' + fmt(total) + ' s' + (afterMark != null ? ' (' + fmt(afterMark) + ' s sau mốc)' : '') + '. Nghe xem còi có kêu không rồi đo khoảng cách.'
+                                      : 'Đã dừng mà chưa mất kết nối → lần này KHÔNG phát hiện được.';
+  else msg = lost ? 'Mất kết nối khi đang ở trong vùng sau ' + fmt(total) + ' s → BÁO ĐỘNG GIẢ.'
+                  : 'Theo dõi ' + fmt(total) + ' s, không mất kết nối → đạt.';
+  $('saveSummary').textContent = msg;
+  show('trialSave');
+}
+
+$('btnSave').onclick = () => {
+  const dist = $('fDist').value === '' ? null : parseFloat($('fDist').value);
+  if (dist != null && (isNaN(dist) || dist < 0)) { $('saveErr').textContent = 'Khoảng cách không hợp lệ.'; return; }
+  const alarm = $('fAlarm').value === '1';
+  if (run.mode === 'away' && alarm && dist == null) { $('saveErr').textContent = 'Nhập khoảng cách lúc còi kêu (đo bằng thước).'; return; }
+  const num = v => v === '' ? null : parseFloat(v);
+  trials.push({
+    time: new Date().toISOString(), mode: run.mode, env: run.env, alarm,
+    distance: dist, tTotal: num($('fTotal').value), tAfterMark: num($('fMark').value), note: $('fNote').value.trim()
+  });
+  persist(); render();
+  log('Đã lưu lần thử #' + trials.length);
+  run = null; show('trialSetup');
+};
+$('fDist').oninput = () => $('saveErr').textContent = '';
+$('btnDiscard').onclick = () => { run = null; show('trialSetup'); };
+
+// ---------------- Thống kê & bảng ----------------
+function mean(a) { return a.length ? a.reduce((s, x) => s + x, 0) / a.length : null; }
+function sd(a) { if (a.length < 2) return null; const m = mean(a); return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1)); }
+
+function render() {
+  const away = trials.filter(t => t.mode === 'away');
+  const inz = trials.filter(t => t.mode === 'inzone');
+  const det = away.filter(t => t.alarm).length;
+  const fa = inz.filter(t => t.alarm).length;
+  const pDet = away.length ? det / away.length * 100 : null;
+  const pFa = inz.length ? fa / inz.length * 100 : null;
+
+  $('sDetect').textContent = pDet == null ? '–' : fmt(pDet, 0) + '%';
+  $('sDetect').className = 'v ' + (pDet == null ? '' : pDet > 90 ? 'pass' : 'fail');
+  $('sFalse').textContent = pFa == null ? '–' : fmt(pFa, 0) + '%';
+  $('sFalse').className = 'v ' + (pFa == null ? '' : pFa < 10 ? 'pass' : 'fail');
+
+  const dists = away.filter(t => t.alarm && t.distance != null).map(t => t.distance);
+  const m = mean(dists), s = sd(dists);
+  $('sDist').textContent = m == null ? '–' : fmt(m) + (s != null ? ' ± ' + fmt(s) : '');
+  const delays = away.filter(t => t.tAfterMark != null).map(t => t.tAfterMark);
+  $('sDelay').textContent = delays.length ? fmt(mean(delays)) : '–';
+  $('sCounts').textContent = 'Rời xa: ' + det + '/' + away.length + ' lần còi kêu · Trong vùng: ' + fa + '/' + inz.length + ' lần báo động giả';
+
+  const tb = $('tbody'); tb.innerHTML = '';
+  trials.forEach((t, i) => {
+    const tr = document.createElement('tr');
+    const cells = [i + 1, new Date(t.time).toLocaleTimeString('vi-VN', { hour12: false }),
+      t.mode === 'away' ? 'Rời xa' : 'Trong vùng', t.env, t.alarm ? 'Kêu' : 'Im',
+      t.distance == null ? '' : fmt(t.distance) + ' m', t.tTotal == null ? '' : fmt(t.tTotal) + ' s',
+      t.tAfterMark == null ? '' : fmt(t.tAfterMark) + ' s'];
+    cells.forEach(c => { const td = document.createElement('td'); td.textContent = c; tr.appendChild(td); });
+    const td = document.createElement('td');
+    const b = document.createElement('button'); b.textContent = 'Xoá'; b.className = 'danger'; b.style.padding = '2px 8px';
+    b.onclick = () => { if (confirm('Xoá lần thử #' + (i + 1) + '?')) { trials.splice(i, 1); persist(); render(); } };
+    td.appendChild(b); tr.appendChild(td);
+    tb.appendChild(tr);
+  });
+  $('emptyHint').classList.toggle('hidden', trials.length > 0);
+}
+
+$('btnClear').onclick = () => {
+  if (trials.length && confirm('Xoá toàn bộ ' + trials.length + ' lần thử? Không khôi phục được.')) { trials = []; persist(); render(); }
+};
+
+$('btnCsv').onclick = () => {
+  if (!trials.length) { alert('Chưa có số liệu để xuất.'); return; }
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const head = ['STT', 'Thoi diem', 'Loai thu', 'Moi truong', 'Coi keu', 'Khoang cach (m)', 'Thoi gian tu luc bat dau (s)', 'Do tre sau moc (s)', 'Ghi chu'];
+  const rows = trials.map((t, i) => [i + 1, new Date(t.time).toLocaleString('vi-VN', { hour12: false }),
+    t.mode === 'away' ? 'Rời xa' : 'Trong vùng', t.env, t.alarm ? 'Có' : 'Không',
+    t.distance ?? '', t.tTotal ?? '', t.tAfterMark ?? '', t.note]);
+  const csv = '﻿' + [head, ...rows].map(r => r.map(q).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'ket_qua_test_ble_tag.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+
+render();
+</script>
+</body>
+</html>
